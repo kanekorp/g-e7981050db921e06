@@ -32,3 +32,5 @@ Level 3 ravine environment (from /workspace/zacky3/assets/level3-ravine/, see th
 Boss additions (from /workspace/zacky3/assets/level-boss/): boss_arena_bg.jpg, lava_tree_hot.png, lava_tree_friendly.png, super_splasher.png, Zacky_super.png, Zacky_super_walk.png, flame_icon.png (art: made for this game with the built-in GenerateImage tool and finished with Pillow; Zacky_super.png and Zacky_super_walk.png are the game's existing Zacky_stand.png / Zacky_walking.png with the Super Splasher composited on), and the sounds boss_music.mp3 and tree_wake.mp3 (synthesised with numpy/scipy and encoded with ffmpeg, so project-owned; no third-party audio or art). eruption.mp4 and eruption_still.jpg are the eruption cutscene and its fallback still.
 
 Eruption cutscene: Created with Grok (Grok Imagine).
+
+Floor-is-lava level additions (assets/lava-floor/): floor_bg.jpg, stool.png, table.png, sofa.png. Made for this game, AI-generated in the game 3 painted style; no text, no third-party art. The level otherwise reuses existing art and sounds; Biscuit's tip bubble, keycap and arrow are drawn with CSS/SVG (no file).
