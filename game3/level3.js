@@ -35,12 +35,9 @@ const L3_HIT_WIN = 0.13;                 // a rock counts while it is within thi
 const L3_GEM_WIN = 0.22;                 // a gem is picked up within this many run seconds (even in the air)
 const L3_STUMBLE_S = 0.55;               // the stumble pose lasts this long (he never stops running)
 const L3_WAVE_MAX = 440;                 // px of the lava wave showing when it has caught up (1.0)
-const L3_BOUNCE_S = 1.3;                 // the soft bounce back to the checkpoint takes this long
 const L3_CAR = { w: 600, h: 553, base: 545, seatX: 270, seatY: 235, cs: 0.9, bottom: 985, hopS: 0.7, waitS: 0.4 };   // car_front_empty.png / Zacky_in_car_front.png (same 600x553 canvas): where it parks, and the seat Zacky lands on
 const L3_CAR_EMPTY = 'car_front_empty.png', L3_CAR_FULL = 'Zacky_in_car_front.png', L3_CAR_OLD = 'zacky_car.png';
 const L3_HINT_LEAD = 1.9;                // the dodge hint shows this many run seconds before the first rock
-const L3_FLASH_MAX = 0.35;               // the soft orange flash on a catch never goes above this opacity (and is off in reduced motion)
-const L3_INVULN_S = 3.0;                 // after a bounce nothing trips him for this long (gems still count)
 const L3_TRIP_GUARD_S = 0.5;             // after a trip a second trip is blocked for this long, so mashing into two logs cannot double-trip
 /* Receding scenery: roadside props and path dashes enter big at the screen edge beside Zacky and shrink towards the volcano, the same perspective maths run in reverse (u goes from L3_SCEN_U0 down to 0). */
 const L3_PROPS = [{ src: 'tree_side.png', w: 153, h: 600, sc: 1.0 }, { src: 'rock_side.png', w: 417, h: 420, sc: 0.75 }, { src: 'post_side.png', w: 146, h: 560, sc: 0.9 }, { src: 'bush_side.png', w: 442, h: 380, sc: 0.8 },
@@ -54,6 +51,64 @@ const chaseMusic = document.getElementById('chaseMusic');
 const z3 = document.getElementById('z3'), z3img = document.getElementById('z3img'), l3bg = document.getElementById('l3bg'), l3lines = document.getElementById('l3lines');
 const hud3 = ZackyShared.gemHud(document.getElementById('hud3'), L3_LIST.filter(function (r) { return r[2] === 'g'; }).length, 'gem.png');
 const wave3 = document.getElementById('wave3'), flash3 = document.getElementById('flash3'), whoops3 = document.getElementById('whoops3');
+const gameover3 = document.getElementById('gameover3'), burnt3 = document.getElementById('burnt3');
+const BURNT3_SRC = 'assets/l3-gameover/zacky_burnt.png';
+burnt3.onerror = function () {                                               // G6: if the real picture fails to load, fall back to the soot-filtered placeholder
+  burnt3.onerror = null; burnt3.classList.add('soot'); burnt3.setAttribute('src', 'Zacky_stumble_front.png');
+};
+burnt3.classList.remove('soot'); burnt3.setAttribute('src', BURNT3_SRC);      // G6: straight to the committed file (no folder listing, which hosts like GitHub Pages do not serve)
+const GO_STING_SRC = 'assets/l3-gameover/gameover_sting.mp3', GO_LOOP_SRC = 'assets/l3-gameover/gameover_loop.mp3', GO_MUSIC_VOL = 0.3;   // G5: gentle volume
+// G5b: the "defeat" music: the sting plays ONCE, then the loop repeats with no gap. Web Audio buffers, scheduled on the audio clock,
+// so the loop starts at the exact moment the sting ends (an HTML audio "ended" hand-over leaves a gap).
+var goCtx = null, goGain = null, goStingBuf = null, goLoopBuf = null, goStingSrc = null, goLoopSrc = null, goMusicWanted = false, goLoadStarted = false;
+var goMusic3 = { stingPlays: 0, loopStarts: 0, stingOn: false, loopOn: false, stingDur: 0, loopDur: 0, stingMissing: false, loopMissing: false };   // read by dev/test_gameover.py
+function goCtx3() {
+  if (!goCtx) { goCtx = new (window.AudioContext || window.webkitAudioContext)(); goGain = goCtx.createGain(); goGain.gain.value = GO_MUSIC_VOL; goGain.connect(goCtx.destination); }
+  if (goCtx.state === 'suspended') goCtx.resume();
+  return goCtx;
+}
+function goLoad3(name, src, set) {
+  return fetch(src).then(function (r) { return r.ok ? r.arrayBuffer() : null; }).then(function (ab) { return ab ? goCtx3().decodeAudioData(ab) : null; })
+    .then(function (buf) { set(buf); }).catch(function () { set(null); });
+}
+function goStartLoop3(when) {
+  if (!goLoopBuf || !goMusicWanted) return;
+  var src = goCtx3().createBufferSource(); src.buffer = goLoopBuf; src.loop = true; src.connect(goGain);
+  src.start(when || 0);
+  goLoopSrc = src; goMusic3.loopStarts++; goMusic3.loopOn = true;
+}
+function goSchedule3() {                                                       // sting once, then the loop from the sting's end; a missing part is skipped
+  if (!goMusicWanted || state3.phase !== 'gameover' || !audioUnlocked) return;
+  if (goStingSrc || goLoopSrc) return;                                          // already playing
+  var ctx = goCtx3();
+  if (goStingBuf) {
+    var st = ctx.createBufferSource(); st.buffer = goStingBuf; st.loop = false; st.connect(goGain);
+    var t0 = ctx.currentTime + 0.02;
+    st.start(t0);
+    goStingSrc = st; goMusic3.stingPlays++; goMusic3.stingOn = true;
+    st.onended = function () { if (goStingSrc === st) { goStingSrc = null; goMusic3.stingOn = false; } };
+    goStartLoop3(t0 + goStingBuf.duration);
+  } else goStartLoop3(0);
+}
+function loadGameoverMusic3() {                                                // S1: fetch and decode the sting and loop once (started when the chase starts)
+  if (goLoadStarted) return;
+  goLoadStarted = true;
+  var jobs = [
+    goLoad3('sting', GO_STING_SRC, function (b) { goStingBuf = b; goMusic3.stingDur = b ? b.duration : 0; goMusic3.stingMissing = !b; }),
+    goLoad3('loop', GO_LOOP_SRC, function (b) { goLoopBuf = b; goMusic3.loopDur = b ? b.duration : 0; goMusic3.loopMissing = !b; })
+  ];
+  Promise.all(jobs).then(function () { goSchedule3(); });
+}
+function playGameoverMusic3() {                                                // G6: fetch the committed sting and loop directly; if fetch or decode fails, that part plays nothing
+  goMusicWanted = true;
+  if (goLoadStarted) { goSchedule3(); return; }                                // S1: already preloaded (or loading: the load then schedules it)
+  loadGameoverMusic3();
+}
+function stopGameoverMusic3() {                                                // stop both cleanly on restart (also during the sting), before the chase music starts again
+  goMusicWanted = false;
+  [goStingSrc, goLoopSrc].forEach(function (s) { if (s) { s.onended = null; try { s.stop(); } catch (e) {} try { s.disconnect(); } catch (e) {} } });
+  goStingSrc = null; goLoopSrc = null; goMusic3.stingOn = false; goMusic3.loopOn = false;
+}
 const world3 = document.getElementById('world3');
 const hint3 = document.getElementById('hint3');
 const scen3 = { props: [], dashes: [] };
@@ -66,7 +121,7 @@ const scenEl3 = document.getElementById('scen3');
 const hints3 = { dodge: 0, donut: 0 };                               // 0 = not shown yet, 1 = showing, 2 = done (the hint shows once and then never again)
 const ready3 = document.getElementById('ready3'), car3 = document.getElementById('car3'), car3img = document.getElementById('car3img'), glow3 = document.getElementById('glow3'), rumbleSfx = document.getElementById('rumbleSfx'), cheerSfx = document.getElementById('cheerSfx');
 const l3Calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
-const state3 = { phase: 'ready', clock: 0, lane: 1, laneX: 0, pose: 'run', slideFrom: 0, slideT: 1, T: 0, items: [], gems: 0, trips: 0, jumpT: -1, stumbleT: -1, lava: 0, caughtT: 0, caughtFrom: 0, caughtTo: 0, hop: 0, scen: 0, invuln: 0, tripGuard: 0, catches: 0, fin: 0, lastHop: 0, glowT: 0, boostK: 1, boostT: 0, boostE: 0, zoomT: 0, spkT: 0, donut: null, eruptT: 9, glowE: 0, eruptBig: false, shakeX: 0, shakeY: 0, smoke: [], launches: [], splashes: [], sprayCd: 0 };    // ready (still screen, waiting for Space or Enter) -> run -> finish
+const state3 = { phase: 'ready', clock: 0, lane: 1, laneX: 0, pose: 'run', slideFrom: 0, slideT: 1, T: 0, items: [], gems: 0, trips: 0, jumpT: -1, stumbleT: -1, lava: 0, hop: 0, scen: 0, invuln: 0, tripGuard: 0, catches: 0, fin: 0, lastHop: 0, glowT: 0, boostK: 1, boostT: 0, boostE: 0, zoomT: 0, spkT: 0, donut: null, eruptT: 9, glowE: 0, eruptBig: false, shakeX: 0, shakeY: 0, smoke: [], launches: [], splashes: [], sprayCd: 0 };    // ready (still screen, waiting for Space or Enter) -> run -> finish
 
 function item3Lane(l) { return Math.max(0, Math.min(L3_CFG.laneCount - 1, l + Math.round((L3_CFG.laneCount - 3) / 2))); }   // the list's 3 lanes sit in the middle of the lanes
 function item3At(it) { return it.slot * L3_CFG.spawnGapMs / 1000; }               // the moment (run seconds) the item reaches Zacky
@@ -904,12 +959,26 @@ function startLevel3() {
 function resetLevel3() {
   state3.phase = 'ready'; state3.clock = 0; state3.lane = midLane3(); state3.laneX = lane3XAt(state3.lane, L3_SZ); state3.pose = 'run'; state3.slideT = 1; state3.T = 0; state3.gems = 0; state3.trips = 0; state3.jumpT = -1; state3.stumbleT = -1;
   state3.lava = 0; state3.hop = 0; state3.invuln = 0; state3.catches = 0; state3.car = null; state3.carK = 0; state3.hopX = 0; hints3.dodge = 0; hints3.donut = 0; hint3.classList.remove('on'); state3.tripGuard = 0;
+  gameover3.classList.remove('on'); stopGameoverMusic3();
+  document.getElementById('level3').classList.remove('goHide');              // S2: rocks, gems and hazards show again on the reset road
   car3.style.display = 'none'; car3img.setAttribute('src', L3_CAR_EMPTY); z3.style.visibility = 'visible'; z3.style.opacity = 1; world3.style.opacity = 1; xfStop(rumbleXF); xfStop(chaseXF); flash3.style.opacity = 0; whoops3.classList.remove('on');
   clearSplash3(); state3.sprayCd = 0; state3.sprayN = 0;
-  buildItems3(); buildLaunches3(); buildScenery3(); buildSmoke3(); hud3.set(0); xfStop(rollXF); state3.eruptT = 9; state3.glowE = 0; state3.shakeX = state3.shakeY = 0;
+  buildItems3(); buildLaunches3(); buildScenery3(); buildSmoke3();
+  hud3.el.querySelectorAll('img').forEach(function (im) { im.style.transition = 'none'; });   // H4: the gem icons snap to empty, no 0.25s fade from the old count
+  hud3.set(0); void hud3.el.offsetWidth;
+  hud3.el.querySelectorAll('img').forEach(function (im) { im.style.transition = ''; });
+  wave3.style.transform = 'translateY(' + (-state3.lava * L3_WAVE_MAX).toFixed(1) + 'px)';   // H4: the lava wave is back at the start before the next frame
+  drawItems3(); drawDonut3(); drawScenery3();                                             // H4: gems and scenery show the reset road at once
+  xfStop(rollXF); state3.eruptT = 9; state3.glowE = 0; state3.shakeX = state3.shakeY = 0;
   ready3.style.display = 'block';
   state3.readyAt = performance.now() / 1000;
   drawZacky3(0);
+}
+function restartChase3() {                                                     // G2: full reset (gems, lava, trips, catches) and straight into the run, as a fresh ?level=4 start ends up
+  if (state3.phase !== 'gameover') return;
+  stopGameoverMusic3();
+  resetLevel3();
+  beginRun3();
 }
 const READY_AUTO_S = 3;                                           // start the run on its own if no key comes
 function readyCanStart3() {
@@ -919,6 +988,7 @@ function beginRun3() {
   if (state3.phase !== 'ready') return;
   if (clipCrossfading || screenLocked) return;
   state3.phase = 'run';
+  loadGameoverMusic3();                                                        // S1: preload the sting and loop so the first catch's sting is not late
   ready3.style.display = 'none';
   if (typeof lockDiscreteInput === 'function') lockDiscreteInput();
   playMusic(chaseMusic); xfAttach(chaseXF, 0.5);                      // the chase tune loops with a crossfade (no gap)
@@ -1054,6 +1124,11 @@ function level3Done3Key(key, isRepeat) {
   if (key === ' ' && !finaleHeld) goLobbyFromFinale();
 }
 function level3Key(key, isRepeat) {
+  if (state3.phase === 'gameover') {                                            // G2: Enter or a fresh Space restarts the chase from the very start; arrows and other keys do nothing
+    if (isRepeat || performance.now() < goLockUntil3) return;                  // H2: nothing restarts within about 1s of arrival
+    if (key === 'Enter' || key === ' ') restartChase3();
+    return;
+  }
   if (state3.phase === 'car' || state3.phase === 'done') return;
   if (state3.phase === 'ready') { if (!isRepeat) beginRun3(); return; }   // any fresh key starts; a key already held is picked up in the frame
   if (state3.phase === 'run' && !isRepeat && ZackyShared.isJumpKey(key)) jump3();          // Up only
@@ -1080,32 +1155,26 @@ function updateSplash3(dt) {
 function jump3() { if (state3.jumpT >= 0) return; state3.jumpT = 0; sfx(jumpSfx, 0.6); }
 function jumpH3() { if (state3.jumpT < 0) return 0; var u = Math.min(1, state3.jumpT / L3_CFG.jumpMs); return 4 * u * (1 - u) * L3_JUMP_PEAK; }
 function trip3(it) {                                                          // a soft trip: the stumble pose and a sound, he keeps running
-  state3.trips++; state3.stumbleT = 0; it.tripped = true; state3.tripGuard = L3_TRIP_GUARD_S; sfx(stumbleSfx, 0.7);
+  state3.trips++; state3.stumbleT = 0; it.tripped = true; state3.tripGuard = L3_TRIP_GUARD_S;
   state3.lava = Math.min(1, state3.lava + L3_CFG.lavaCatchUp);
-  if (state3.lava >= 1) startCaught3();
-}
-function checkpoint3(T) {                                                     // the last multiple of checkpointEverySeconds, at least 2 and at most maxRewindSeconds back
-  var e = L3_CFG.checkpointEverySeconds, cp = Math.floor(T / e) * e;
-  if (T - cp < 2) cp -= e;
-  return Math.max(0, cp, T - L3_CFG.maxRewindSeconds);
-}
-function startCaught3() {                                                      // the lava wave caught up: a soft bounce, never a game over
-  state3.phase = 'caught'; state3.caughtT = 0; state3.caughtFrom = state3.T; state3.caughtTo = checkpoint3(state3.T); state3.catches++;
-  state3.jumpT = -1; state3.stumbleT = -1; state3.lava = 1;
-  sfx(whoopsSfx, 0.8); whoops3.classList.add('on'); if (hints3.dodge === 1) endHint3('dodge'); if (hints3.donut === 1) hints3.donut = 0, hint3.classList.remove('on');
-}
-function updateCaught3(dt) {
-  state3.caughtT += dt;
-  var k = Math.min(1, state3.caughtT / L3_BOUNCE_S), e = k * k * (3 - 2 * k);
-  state3.T = state3.caughtFrom + (state3.caughtTo - state3.caughtFrom) * e;       // the path slides back to the checkpoint
-  state3.lava = state3.caughtT < 0.35 ? 1 : 1 - e;
-  state3.hop = Math.sin(Math.PI * k) * 150;
-  flash3.style.opacity = l3Calm ? 0 : L3_FLASH_MAX * (state3.caughtT < 0.2 ? state3.caughtT / 0.2 : Math.max(0, 1 - (state3.caughtT - 0.2) / 0.5));
-  if (state3.caughtT > 0.9) whoops3.classList.remove('on');
-  if (k >= 1) {                                                                // back on the path, gems kept, a moment of calm
-    state3.phase = 'run'; state3.hop = 0; state3.lava = 0; state3.invuln = L3_INVULN_S; flash3.style.opacity = 0;
-    state3.items.forEach(function (it) { it.tripped = false; });
+  if (state3.lava >= 1) {                                                      // H9: the trip that causes the catch plays no stumble boing, only the game over sting
+    try { stumbleSfx.pause(); stumbleSfx.currentTime = 0; } catch (e) {}        // H9: and nothing left from an earlier trip overlaps the sting
+    startCaught3(); return;
   }
+  sfx(stumbleSfx, 0.7);                                                        // a normal trip keeps the boing
+}
+const GO_LOCK_MS = 1000;                                                       // H2: game over arrival lock (the shared discrete lock is 360ms)
+var goLockUntil3 = 0;
+function startCaught3() {                                                      // G1: the lava wave caught up: the run stops and the GAME OVER screen shows over the chase
+  state3.phase = 'gameover'; state3.catches++;
+  state3.jumpT = -1; state3.stumbleT = -1; state3.lava = 1;
+  // H1: no boing or hiss at the catch, so the trombone sting plays cleanly
+  stopMusic(); xfStop(rumbleXF); xfStop(chaseXF);
+  hint3.classList.remove('on');
+  gameover3.classList.add('on');
+  document.getElementById('level3').classList.add('goHide');                  // S2: hide the rocks, gems and hazards behind the screen
+  playGameoverMusic3();
+  goLockUntil3 = performance.now() + GO_LOCK_MS;                              // H2: about 1s arrival lock, so mashing cannot skip the screen
 }
 function collide3() {                                                         // gems always count (also in the safe window after a bounce); only rocks wait for the safe window to end
   state3.items.forEach(function (it) {
@@ -1154,11 +1223,10 @@ function level3Frame(dt) {
     if (state3.boostT > 0 && state3.boostT <= L3_CFG.carArriveMs / 1000) startCar3();       // the car comes in during the last bit of the dash
     else if (state3.T >= L3_CFG.levelLengthSeconds && state3.boostT <= 0) startCar3();       // safety stop: never wait for the donut for ever
   }
-  if (state3.phase === 'caught') updateCaught3(dt);
   if (state3.phase === 'car') updateCar3(dt);
   state3.items.forEach(function (it) { if (it.popT !== undefined && it.popT < 1) it.popT = Math.min(1, it.popT + dt / 0.4); });
   var carJump = state3.phase === 'car' && (state3.car.stage === 'hop' || state3.hop > 4);
-  state3.pose = carJump ? 'jump' : state3.phase === 'caught' ? 'jump' : state3.jumpT >= 0 ? 'jump' : state3.stumbleT >= 0 ? 'stumble' : 'run';
+  state3.pose = carJump ? 'jump' : state3.jumpT >= 0 ? 'jump' : state3.stumbleT >= 0 ? 'stumble' : 'run';
   var toX = lane3XAt(state3.lane, L3_SZ);
   if (state3.slideT < 1) { state3.slideT = Math.min(1, state3.slideT + dt * 1000 / L3_SLIDE_MS); var k = state3.slideT * state3.slideT * (3 - 2 * state3.slideT); state3.laneX = state3.slideFrom + (toX - state3.slideFrom) * k; }
   else state3.laneX = toX;
@@ -1172,7 +1240,7 @@ function level3Frame(dt) {
   var wob = l3Calm ? 0 : Math.sin(state3.clock * 3) * 8;
   wave3.style.transform = 'translateY(' + (-state3.lava * L3_WAVE_MAX + (state3.lava > 0 ? wob : 0)).toFixed(1) + 'px)';
   if (state3.phase === 'car') state3.scen += dt * L3_CFG.runSpeed * state3.carK;
-  else if (state3.phase === 'run' || state3.phase === 'caught') state3.scen += (state3.T - T0) * l3BoostK();   // the scenery follows the run (it slides back with a catch) and goes faster in the boost
+  else if (state3.phase === 'run') state3.scen += (state3.T - T0) * l3BoostK();                                   // the scenery follows the run and goes faster in the boost
   drawRoad3();
   drawScenery3();
   drawLaunches3(state3.T);

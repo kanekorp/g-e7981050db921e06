@@ -34,3 +34,6 @@ Boss additions (from /workspace/zacky3/assets/level-boss/): boss_arena_bg.jpg, l
 Eruption cutscene: Created with Grok (Grok Imagine).
 
 Floor-is-lava level additions (assets/lava-floor/): floor_bg.jpg, stool.png, table.png, sofa.png. Made for this game, AI-generated in the game 3 painted style; no text, no third-party art. The level otherwise reuses existing art and sounds; Biscuit's tip bubble, keycap and arrow are drawn with CSS/SVG (no file).
+
+Chase GAME OVER screen (assets/l3-gameover/): zacky_burnt.png, the burnt-up (sooty) Zacky shown on the "Too hot!" screen. Created with Grok (built-in image generator), based on the existing Zacky art; background removed to transparency. Until this file is present the screen shows Zacky_stumble_front.png with a dark soot filter instead.
+Chase GAME OVER music (assets/l3-gameover/): gameover_sting.mp3, the "sad trombone" defeat sting played once when the "Too hot!" screen shows, then gameover_loop.mp3, the slow loop that follows it with no gap, both at a gentle volume. Original music, composed and synthesised in code (numpy/scipy), encoded with ffmpeg; no third-party samples. If either file is not present, that part plays nothing.
